@@ -120,7 +120,7 @@ void restoreVersionedArtifacts(String stageName) {
             echo "\${filename}" | grep -qE '(tip|master)' && return 0
             # Hex-SHA: 7-10 hex chars with at least one a-f letter, to avoid
             # matching pure-digit date suffixes like -20240222.
-            echo "\${filename}" | grep -qE '-([0-9a-f]*[a-f][0-9a-f]{6,9}|[0-9a-f]{6,9}[a-f][0-9a-f]*)\\.'; return \$?
+            echo "\${filename}" | grep -qE -e '-([0-9a-f]*[a-f][0-9a-f]{6,9}|[0-9a-f]{6,9}[a-f][0-9a-f]*)\\.'; return \$?
         }
 
         # Step 1: copy all previous versioned artifacts into the stage dir.
