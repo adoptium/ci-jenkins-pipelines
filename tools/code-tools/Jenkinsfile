@@ -28,13 +28,15 @@ pipeline {
                         }
                     }
                     if (!isTimer && !isOverride && !isRelevantChange) {
-                        currentBuild.result = 'ABORTED'
-                        error('No changes in tools/code-tools/ - aborting build.')
+                        env.SKIP_BUILD = 'true'
+                        currentBuild.description = 'No changes in tools/code-tools/ - build skipped.'
+                        echo 'No changes in tools/code-tools/ - skipping Build stage.'
                     }
                 }
             }
         }
         stage('Build') {
+            when { expression { env.SKIP_BUILD != 'true' } }
             environment {
                 TIP_ONLY = """${
                     params.OVERRIDE_TIP_ONLY == 'auto'
@@ -81,14 +83,15 @@ pipeline {
 }
 
 void copyLastSuccessfulArtifacts(String stageName) {
-    // The Check stage aborts any build that is not a cron trigger, a manual
-    // override, or an SCM change inside tools/code-tools/**. This means every
-    // SUCCESS build has actually run the Build stage and archived artifacts,
-    // so lastSuccessful() is safe to use here without a raw Jenkins API walk.
+    // The Check stage skips the Build stage (still SUCCESS) for builds that are
+    // not a cron trigger, a manual override, or an SCM change inside
+    // tools/code-tools/**. Such skipped builds have no artifacts, so use
+    // lastWithArtifacts() rather than lastSuccessful() to find the previous
+    // real build.
     try {
         copyArtifacts(
             projectName: env.JOB_NAME,
-            selector: lastSuccessful(),
+            selector: lastWithArtifacts(),
             filter: "${stageName}/**",
             target: 'previous',
             optional: true,   // no-op on first ever run
