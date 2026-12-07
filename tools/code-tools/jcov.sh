@@ -8,6 +8,8 @@
 # currently builds tip and latest released version                #
 ###################################################################
 
+# For authenticated downloads, set JCOV_JENKINS_USER and JCOV_JENKINS_TOKEN.
+# JCOV_JAVATEST_FALLBACK_URL overrides the anonymous download URL.
 # shellcheck disable=SC2035,SC2155
 set -euo pipefail
 WORKSPACE=$PWD
@@ -110,21 +112,44 @@ function getReadme() {
   echo $ASM_JARS""
   echo ""
   echo "In addition jtobserver.jar requires javatest.jar"
-  echo "You can get one at Adoptium: https://ci.adoptium.net/view/Dependencies/job/dependency_pipeline/lastSuccessfulBuild/artifact/jtharness/javatest.jar"
+  echo "You can get one at Adoptium (authentication required): https://ci.adoptium.net/view/Dependencies/job/dependency_pipeline/lastSuccessfulBuild/artifact/jtharness/javatest.jar"
   echo "Or build one from: https://github.com/openjdk/jtharness/"
 }
 
-function getJavatest() {
+function getJavatest() (
+  set +x
   local javatest=javatest.jar
+  local url=https://ci.adoptium.net/view/Dependencies/job/dependency_pipeline/lastSuccessfulBuild/artifact/jtharness/javatest.jar
+  local fallback_url="${JCOV_JAVATEST_FALLBACK_URL:-https://ci.adoptium.net/view/Dependencies/job/dependency_pipeline/lastSuccessfulBuild/artifact/jtharness/javatest.jar}"
   pushd build
-    if [ ! -e $javatest ] ; then
+    if [ ! -e "$javatest" ] ; then
       # For local usage you can build local javatest.jar by running javatest.sh
       # Then also the jtobserver.jar will be built
       # unsetting the javatestjar will exclude build of jtobserver
-      wget https://ci.adoptium.net/view/Dependencies/job/dependency_pipeline/lastSuccessfulBuild/artifact/jtharness/javatest.jar
+      local download
+      download=$(mktemp "./${javatest}.XXXXXX")
+      trap 'rm -f -- "$download"' EXIT
+      if [ -n "${JCOV_JENKINS_USER:-}" ] || [ -n "${JCOV_JENKINS_TOKEN:-}" ]; then
+        if [ -z "${JCOV_JENKINS_USER:-}" ] || [ -z "${JCOV_JENKINS_TOKEN:-}" ]; then
+          echo "Both JCOV_JENKINS_USER and JCOV_JENKINS_TOKEN are required for authentication" >&2
+          return 1
+        fi
+        local auth="${JCOV_JENKINS_USER}:${JCOV_JENKINS_TOKEN}"
+        if [[ "$auth" == *$'\n'* || "$auth" == *$'\r'* ]]; then
+          echo "Jenkins credentials must not contain newlines" >&2
+          return 1
+        fi
+        auth=${auth//\\/\\\\}
+        auth=${auth//\"/\\\"}
+        printf 'user = "%s"\n' "$auth" |
+          curl --disable --config - --fail --location --silent --show-error --output "$download" "$url"
+      else
+        curl --disable --fail --location --silent --show-error --output "$download" "$fallback_url"
+      fi
+      mv -- "$download" "$javatest"
     fi
   popd
-}
+)
 
 REPO_DIR="jcov"
 BUILD_PATH=JCOV_BUILD/
