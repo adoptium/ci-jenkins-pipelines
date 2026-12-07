@@ -190,7 +190,17 @@ void build(String stageName) {
                     userRemoteConfigs: [[url: toolsUrl]]])
             }
 
-            sh label: stageName, script: "./tools/code-tools/${stageName}.sh"
+            if (stageName == 'jcov' && env.TIP_ONLY != 'true') {
+                withCredentials([usernamePassword(
+                    credentialsId: 'eclipse_temurin_bot_email_and_token',
+                    usernameVariable: 'JCOV_JENKINS_USER',
+                    passwordVariable: 'JCOV_JENKINS_TOKEN'
+                )]) {
+                    sh label: stageName, script: "./tools/code-tools/${stageName}.sh"
+                }
+            } else {
+                sh label: stageName, script: "./tools/code-tools/${stageName}.sh"
+            }
 
             // Restore versioned artifacts from previous build (skipped for temurin-sbom).
             //   TIP_ONLY=true  → versioned were not rebuilt, restore all of them
