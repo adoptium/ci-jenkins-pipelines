@@ -192,10 +192,11 @@ pushd $REPO_DIR
   # tip
   resetRepo master
   getAsmDeps
+  getJavatest
   pushd build
     export JAVA_HOME="$jdk17"
-    ant $ASM_PROPS test | tee ../$main_file-$tip_shortened.tar.gz.txt || true
-    ant $ASM_PROPS build
+    ant -Djavatestjar="$PWD/javatest.jar" $ASM_PROPS test | tee ../$main_file-$tip_shortened.tar.gz.txt || true
+    ant -Djavatestjar="$PWD/javatest.jar" $ASM_PROPS build
   popd
   pushd $BUILD_PATH/jcov*/
     getReadme > readme.txt

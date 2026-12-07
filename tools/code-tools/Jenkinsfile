@@ -190,7 +190,7 @@ void build(String stageName) {
                     userRemoteConfigs: [[url: toolsUrl]]])
             }
 
-            if (stageName == 'jcov' && env.TIP_ONLY != 'true') {
+            if (stageName == 'jcov') {
                 withCredentials([usernamePassword(
                     credentialsId: 'eclipse_temurin_bot_email_and_token',
                     usernameVariable: 'JCOV_JENKINS_USER',
