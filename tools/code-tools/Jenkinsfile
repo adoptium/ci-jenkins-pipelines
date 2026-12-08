@@ -185,7 +185,11 @@ void build(String stageName) {
                 if (stageName == 'temurin-sbom') {
                     toolsUrl = 'https://github.com/adoptium/temurin-build.git'
                 }
-                checkout([$class: 'GitSCM',
+                // poll: false - do not let Poll SCM watch the upstream tool repos.
+                // The Check stage only considers tools/code-tools/ changes, so an
+                // upstream change would trigger a build that is skipped, never
+                // updates the polled revision, and re-triggers every poll.
+                checkout(poll: false, scm: [$class: 'GitSCM',
                     branches: [[name: 'master']],
                     doGenerateSubmoduleConfigurations: false,
                     extensions: [[$class: 'RelativeTargetDirectory', relativeTargetDir: stageName]],
