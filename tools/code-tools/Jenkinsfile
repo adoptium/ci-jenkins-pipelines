@@ -29,6 +29,7 @@ pipeline {
                     }
                     if (!isTimer && !isOverride && !isRelevantChange) {
                         env.SKIP_BUILD = 'true'
+                        currentBuild.result = 'NOT_BUILT'
                         currentBuild.description = 'No changes in tools/code-tools/ - build skipped.'
                         echo 'No changes in tools/code-tools/ - skipping Build stage.'
                     }
@@ -83,11 +84,11 @@ pipeline {
 }
 
 void copyLastSuccessfulArtifacts(String stageName) {
-    // The Check stage skips the Build stage (still SUCCESS) for builds that are
-    // not a cron trigger, a manual override, or an SCM change inside
-    // tools/code-tools/**. Such skipped builds have no artifacts, so use
-    // lastWithArtifacts() rather than lastSuccessful() to find the previous
-    // real build.
+    // The Check stage skips the Build stage (result NOT_BUILT) for builds that
+    // are not a cron trigger, a manual override, or an SCM change inside
+    // tools/code-tools/**. Such skipped builds have no artifacts and are not
+    // SUCCESS, so lastSuccessful() would already ignore them; lastWithArtifacts()
+    // is kept as a safeguard to find the previous real build.
     try {
         copyArtifacts(
             projectName: env.JOB_NAME,
