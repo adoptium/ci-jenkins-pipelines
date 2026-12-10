@@ -1,4 +1,5 @@
-// Single job: cron triggers tip-only build; SCM change triggers full build.
+// Single job: cron triggers tip-only build; SCM change to a stage script (*.sh)
+// triggers full build; other SCM changes in tools/code-tools/ trigger tip-only.
 // For full builds, previously published versioned artifacts are preserved
 // (same filename = keep old, regenerate its checksum) so their SHA values
 // never change unless the source actually changed.
@@ -10,7 +11,7 @@ pipeline {
     }
     parameters {
         choice(name: 'OVERRIDE_TIP_ONLY', choices: ['auto', 'true', 'false'],
-               description: 'auto: determined by trigger (cron=tip-only, SCM=full); true/false: force override for testing')
+               description: 'auto: determined by trigger (cron=tip-only, SCM=full if a stage *.sh changed else tip-only); true/false: force override for testing')
     }
     options {
         buildDiscarder logRotator(daysToKeepStr: '30', numToKeepStr: '10')
@@ -27,6 +28,17 @@ pipeline {
                             item.affectedFiles.any { f -> f.path.startsWith('tools/code-tools/') }
                         }
                     }
+                    // Only a change to a stage script (tools/code-tools/*.sh) needs a
+                    // full build; other changes in tools/code-tools/ (Jenkinsfile, yml)
+                    // only need the tip artifacts refreshed.
+                    boolean isScriptChange = currentBuild.changeSets.any { cs ->
+                        cs.items.any { item ->
+                            item.affectedFiles.any { f ->
+                                f.path.startsWith('tools/code-tools/') && f.path.endsWith('.sh')
+                            }
+                        }
+                    }
+                    env.SCRIPT_CHANGED = isScriptChange ? 'true' : 'false'
                     if (!isTimer && !isOverride && !isRelevantChange) {
                         env.SKIP_BUILD = 'true'
                         currentBuild.result = 'NOT_BUILT'
@@ -39,9 +51,12 @@ pipeline {
         stage('Build') {
             when { expression { env.SKIP_BUILD != 'true' } }
             environment {
+                // auto: cron = tip-only; SCM = full only if a stage script (*.sh) changed,
+                // otherwise tip-only.
                 TIP_ONLY = """${
                     params.OVERRIDE_TIP_ONLY == 'auto'
-                        ? (currentBuild.getBuildCauses('hudson.triggers.TimerTrigger$TimerTriggerCause') ? 'true' : 'false')
+                        ? (currentBuild.getBuildCauses('hudson.triggers.TimerTrigger$TimerTriggerCause') ? 'true'
+                            : (env.SCRIPT_CHANGED == 'true' ? 'false' : 'true'))
                         : params.OVERRIDE_TIP_ONLY
                 }"""
             }
