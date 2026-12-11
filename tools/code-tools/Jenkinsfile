@@ -42,8 +42,8 @@ pipeline {
                     if (!isTimer && !isOverride && !isRelevantChange) {
                         env.SKIP_BUILD = 'true'
                         currentBuild.result = 'NOT_BUILT'
-                        currentBuild.description = 'No changes in tools/code-tools/ - build skipped.'
-                        echo 'No changes in tools/code-tools/ - skipping Build stage.'
+                        currentBuild.description = 'No changes in tools/code-tools/*.sh - build skipped.'
+                        echo 'No changes in tools/code-tools/*.sh - skipping Build stage.'
                     }
                 }
             }
