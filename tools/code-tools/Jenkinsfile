@@ -1,4 +1,7 @@
-// Single job: cron triggers tip-only build; SCM change triggers full build.
+// Single job: a stage script change (tools/code-tools/*.sh) makes the next build a
+// full build, whatever triggered it (cron or SCM poll), and stays pending until a
+// full build succeeds. Otherwise cron and other SCM changes in tools/code-tools/
+// are tip-only.
 // For full builds, previously published versioned artifacts are preserved
 // (same filename = keep old, regenerate its checksum) so their SHA values
 // never change unless the source actually changed.
@@ -6,11 +9,11 @@ pipeline {
     agent none
     triggers {
         cron('H 6 * * 1')
-        pollSCM('H/15 * * * *')
+        pollSCM('H 6 * * 4')
     }
     parameters {
         choice(name: 'OVERRIDE_TIP_ONLY', choices: ['auto', 'true', 'false'],
-               description: 'auto: determined by trigger (cron=tip-only, SCM=full); true/false: force override for testing')
+               description: 'auto: full if a stage *.sh changed since the last successful full build (cron or SCM), else tip-only; true/false: force override for testing')
     }
     options {
         buildDiscarder logRotator(daysToKeepStr: '30', numToKeepStr: '10')
@@ -27,20 +30,49 @@ pipeline {
                             item.affectedFiles.any { f -> f.path.startsWith('tools/code-tools/') }
                         }
                     }
+                    // Only a change to a stage script (tools/code-tools/*.sh) needs a
+                    // full build; other changes in tools/code-tools/ (Jenkinsfile, yml)
+                    // only need the tip artifacts refreshed. This is evaluated for cron
+                    // builds too: a cron build that is the first to check out a script
+                    // change advances the polling baseline, so the next poll would miss it.
+                    //
+                    // changeSets are relative to the previous build, not the last good
+                    // one. So a script change stays pending until a full build SUCCEEDS
+                    // (marked FULL_BUILD_DONE in post): walk back through earlier builds
+                    // up to the last one that completed a full build and accumulate their
+                    // script changes. If no such build is found, do a full build.
+                    boolean isScriptChange = hasScriptChange(currentBuild.changeSets)
+                    boolean foundFullBuild = false
+                    def prev = currentBuild.previousBuild
+                    while (prev != null && !foundFullBuild) {
+                        if (prev.buildVariables?.get('FULL_BUILD_DONE') == 'true') {
+                            foundFullBuild = true
+                        } else if (hasScriptChange(prev.changeSets)) {
+                            isScriptChange = true
+                        }
+                        prev = prev.previousBuild
+                    }
+                    env.SCRIPT_CHANGED = (isScriptChange || !foundFullBuild) ? 'true' : 'false'
+                    // Final decision: explicit override wins; auto = full if a script
+                    // change is pending.
+                    env.FULL_BUILD = params.OVERRIDE_TIP_ONLY == 'auto'
+                        ? env.SCRIPT_CHANGED
+                        : (params.OVERRIDE_TIP_ONLY == 'false' ? 'true' : 'false')
                     if (!isTimer && !isOverride && !isRelevantChange) {
-                        currentBuild.result = 'ABORTED'
-                        error('No changes in tools/code-tools/ - aborting build.')
+                        env.SKIP_BUILD = 'true'
+                        currentBuild.result = 'NOT_BUILT'
+                        currentBuild.description = 'No changes in tools/code-tools/*.sh - build skipped.'
+                        echo 'No changes in tools/code-tools/*.sh - skipping Build stage.'
                     }
                 }
             }
         }
         stage('Build') {
+            when { expression { env.SKIP_BUILD != 'true' } }
             environment {
-                TIP_ONLY = """${
-                    params.OVERRIDE_TIP_ONLY == 'auto'
-                        ? (currentBuild.getBuildCauses('hudson.triggers.TimerTrigger$TimerTriggerCause') ? 'true' : 'false')
-                        : params.OVERRIDE_TIP_ONLY
-                }"""
+                // Decided in Check: full if a stage script change is pending (not yet
+                // built by a successful full build), or if forced with false.
+                TIP_ONLY = "${env.FULL_BUILD == 'true' ? 'false' : 'true'}"
             }
             parallel {
                 stage('asmtools') {
@@ -78,13 +110,41 @@ pipeline {
             }
         }
     }
+    post {
+        success {
+            // Mark builds that completed a full build, so later builds know the
+            // pending script changes have been published. Tip-only, forced
+            // tip-only (OVERRIDE_TIP_ONLY=true) and skipped builds are not marked.
+            script {
+                if (env.SKIP_BUILD != 'true' && env.FULL_BUILD == 'true') {
+                    env.FULL_BUILD_DONE = 'true'
+                }
+            }
+        }
+    }
+}
+
+// True if any change in the given change sets touches a stage script
+// (tools/code-tools/*.sh).
+boolean hasScriptChange(def changeSets) {
+    for (cs in changeSets) {
+        for (item in cs.items) {
+            for (f in item.affectedFiles) {
+                if (f.path.startsWith('tools/code-tools/') && f.path.endsWith('.sh')) {
+                    return true
+                }
+            }
+        }
+    }
+    return false
 }
 
 void copyLastSuccessfulArtifacts(String stageName) {
-    // The Check stage aborts any build that is not a cron trigger, a manual
-    // override, or an SCM change inside tools/code-tools/**. This means every
-    // SUCCESS build has actually run the Build stage and archived artifacts,
-    // so lastSuccessful() is safe to use here without a raw Jenkins API walk.
+    // The Check stage skips the Build stage (result NOT_BUILT) for builds that
+    // are not a cron trigger, a manual override, or an SCM change inside
+    // tools/code-tools/**. Such skipped builds have no artifacts and are not
+    // SUCCESS, so lastSuccessful() would already ignore them; lastWithArtifacts()
+    // is kept as a safeguard to find the previous real build.
     try {
         copyArtifacts(
             projectName: env.JOB_NAME,
@@ -182,7 +242,11 @@ void build(String stageName) {
                 if (stageName == 'temurin-sbom') {
                     toolsUrl = 'https://github.com/adoptium/temurin-build.git'
                 }
-                checkout([$class: 'GitSCM',
+                // poll: false - do not let Poll SCM watch the upstream tool repos.
+                // The Check stage only considers tools/code-tools/ changes, so an
+                // upstream change would trigger a build that is skipped, never
+                // updates the polled revision, and re-triggers every poll.
+                checkout(poll: false, scm: [$class: 'GitSCM',
                     branches: [[name: 'master']],
                     doGenerateSubmoduleConfigurations: false,
                     extensions: [[$class: 'RelativeTargetDirectory', relativeTargetDir: stageName]],
