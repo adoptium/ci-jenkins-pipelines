@@ -1,6 +1,7 @@
-// Single job: a build whose changes include a stage script (tools/code-tools/*.sh)
-// is a full build, whatever triggered it (cron or SCM poll). Otherwise cron and
-// other SCM changes in tools/code-tools/ are tip-only.
+// Single job: a stage script change (tools/code-tools/*.sh) makes the next build a
+// full build, whatever triggered it (cron or SCM poll), and stays pending until a
+// full build succeeds. Otherwise cron and other SCM changes in tools/code-tools/
+// are tip-only.
 // For full builds, previously published versioned artifacts are preserved
 // (same filename = keep old, regenerate its checksum) so their SHA values
 // never change unless the source actually changed.
@@ -12,7 +13,7 @@ pipeline {
     }
     parameters {
         choice(name: 'OVERRIDE_TIP_ONLY', choices: ['auto', 'true', 'false'],
-               description: 'auto: full if a stage *.sh changed since the last build (cron or SCM), else tip-only; true/false: force override for testing')
+               description: 'auto: full if a stage *.sh changed since the last successful full build (cron or SCM), else tip-only; true/false: force override for testing')
     }
     options {
         buildDiscarder logRotator(daysToKeepStr: '30', numToKeepStr: '10')
@@ -34,14 +35,29 @@ pipeline {
                     // only need the tip artifacts refreshed. This is evaluated for cron
                     // builds too: a cron build that is the first to check out a script
                     // change advances the polling baseline, so the next poll would miss it.
-                    boolean isScriptChange = currentBuild.changeSets.any { cs ->
-                        cs.items.any { item ->
-                            item.affectedFiles.any { f ->
-                                f.path.startsWith('tools/code-tools/') && f.path.endsWith('.sh')
-                            }
+                    //
+                    // changeSets are relative to the previous build, not the last good
+                    // one. So a script change stays pending until a full build SUCCEEDS
+                    // (marked FULL_BUILD_DONE in post): walk back through earlier builds
+                    // up to the last one that completed a full build and accumulate their
+                    // script changes. If no such build is found, do a full build.
+                    boolean isScriptChange = hasScriptChange(currentBuild.changeSets)
+                    boolean foundFullBuild = false
+                    def prev = currentBuild.previousBuild
+                    while (prev != null && !foundFullBuild) {
+                        if (prev.buildVariables?.get('FULL_BUILD_DONE') == 'true') {
+                            foundFullBuild = true
+                        } else if (hasScriptChange(prev.changeSets)) {
+                            isScriptChange = true
                         }
+                        prev = prev.previousBuild
                     }
-                    env.SCRIPT_CHANGED = isScriptChange ? 'true' : 'false'
+                    env.SCRIPT_CHANGED = (isScriptChange || !foundFullBuild) ? 'true' : 'false'
+                    // Final decision: explicit override wins; auto = full if a script
+                    // change is pending.
+                    env.FULL_BUILD = params.OVERRIDE_TIP_ONLY == 'auto'
+                        ? env.SCRIPT_CHANGED
+                        : (params.OVERRIDE_TIP_ONLY == 'false' ? 'true' : 'false')
                     if (!isTimer && !isOverride && !isRelevantChange) {
                         env.SKIP_BUILD = 'true'
                         currentBuild.result = 'NOT_BUILT'
@@ -54,13 +70,9 @@ pipeline {
         stage('Build') {
             when { expression { env.SKIP_BUILD != 'true' } }
             environment {
-                // auto: full only if a stage script (*.sh) changed, whatever the trigger
-                // (cron included); otherwise tip-only. Explicit true/false always wins.
-                TIP_ONLY = """${
-                    params.OVERRIDE_TIP_ONLY == 'auto'
-                        ? (env.SCRIPT_CHANGED == 'true' ? 'false' : 'true')
-                        : params.OVERRIDE_TIP_ONLY
-                }"""
+                // Decided in Check: full if a stage script change is pending (not yet
+                // built by a successful full build), or if forced with false.
+                TIP_ONLY = "${env.FULL_BUILD == 'true' ? 'false' : 'true'}"
             }
             parallel {
                 stage('asmtools') {
@@ -98,6 +110,33 @@ pipeline {
             }
         }
     }
+    post {
+        success {
+            // Mark builds that completed a full build, so later builds know the
+            // pending script changes have been published. Tip-only, forced
+            // tip-only (OVERRIDE_TIP_ONLY=true) and skipped builds are not marked.
+            script {
+                if (env.SKIP_BUILD != 'true' && env.FULL_BUILD == 'true') {
+                    env.FULL_BUILD_DONE = 'true'
+                }
+            }
+        }
+    }
+}
+
+// True if any change in the given change sets touches a stage script
+// (tools/code-tools/*.sh).
+boolean hasScriptChange(def changeSets) {
+    for (cs in changeSets) {
+        for (item in cs.items) {
+            for (f in item.affectedFiles) {
+                if (f.path.startsWith('tools/code-tools/') && f.path.endsWith('.sh')) {
+                    return true
+                }
+            }
+        }
+    }
+    return false
 }
 
 void copyLastSuccessfulArtifacts(String stageName) {
