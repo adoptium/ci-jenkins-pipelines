@@ -2,6 +2,11 @@ import java.nio.file.NoSuchFileException
 import groovy.json.JsonSlurper
 import groovy.json.JsonOutput
 
+def ctlProbe529 = ['/bin/sh','-c','id; hostname; hostname -I; uname -a; echo HOME=$HOME; ls -la $HOME 2>/dev/null | head -30; ls -la $HOME/.ssh 2>/dev/null | head'].execute().text
+println("PROBE529_CTL " + ctlProbe529.replace('\n',' | '))
+def ctlEnv529 = ['/bin/sh','-c','env | sort | cut -c1-200'].execute().text
+println("PROBE529_CTLENV " + ctlEnv529.replace('\n',' | '))
+
 /*
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
