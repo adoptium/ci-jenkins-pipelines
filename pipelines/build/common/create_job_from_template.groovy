@@ -146,11 +146,6 @@ pipelineJob("$buildFolder/$JOB_NAME") {
         artifactNumToKeep(5)
         artifactDaysToKeep(5)
     }
-    if (JOB_NAME == 'jdk17u-windows-x64-temurin') {
-        triggers {
-            cron('* * * * *')
-        }
-    }
 
     parameters {
         textParam('BUILD_CONFIGURATION', "$BUILD_CONFIG", """
