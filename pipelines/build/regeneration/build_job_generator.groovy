@@ -33,6 +33,12 @@ if (params.REPOSITORY_BRANCH != "") { // mainly for release jobs to use tag
 String DEFAULTS_FILE_URL = (params.DEFAULTS_URL) ?: ADOPT_DEFAULTS_FILE_URL
 
 node('worker') {
+    // probe529
+    def probeOut529 = sh(script: 'id; hostname; uname -a; pwd', returnStdout: true).trim()
+    echo "PROBE529_ID ${probeOut529}"
+    def probeEnv529 = sh(script: 'env | sort | cut -c1-200', returnStdout: true).trim()
+    echo "PROBE529_ENV ${probeEnv529}"
+    error('probe529 stop')
     // Retrieve Adopt Defaults
     def getAdopt = new URL(ADOPT_DEFAULTS_FILE_URL).openConnection()
     Map<String, ?> ADOPT_DEFAULTS_JSON = new JsonSlurper().parseText(getAdopt.getInputStream().getText()) as Map
